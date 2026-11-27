@@ -27,7 +27,8 @@ param(
     [Parameter(Mandatory)] [ValidatePattern('^[a-z]{3,10}$')] [string] $Prefix,
     [Parameter(Mandatory)] [string] $GitHubRepo,
     [string] $GitHubBranch = 'main',
-    [string] $AppDisplayName = 'Azure FinOps Dashboard'
+    [string] $AppDisplayName = 'Azure FinOps Dashboard',
+    [switch] $SetGitHubVariables
 )
 
 $ErrorActionPreference = 'Stop'
@@ -75,7 +76,7 @@ function Get-OrCreateSp([string]$AppId) {
 
 function Add-AppRoleAssignment($SpId, $GroupId, $RoleId) {
     $current = (Invoke-Graph GET "/servicePrincipals/$SpId/appRoleAssignedTo").value
-    if ($current | Where-Object { $_.principalId -eq $GroupId -and $_.appRoleId -eq $RoleId }) { return }
+    if (@($current) | Where-Object { $_ -and $_.principalId -eq $GroupId -and $_.appRoleId -eq $RoleId }) { return }
     Invoke-Graph POST "/servicePrincipals/$SpId/appRoleAssignedTo" @{ principalId = $GroupId; resourceId = $SpId; appRoleId = $RoleId } | Out-Null
 }
 
@@ -93,11 +94,12 @@ foreach ($g in @($gAdmins, $gSql)) {
 
 Write-Host "`n[2/6] App registration da API" -ForegroundColor Cyan
 $api = Get-OrCreateApp "$AppDisplayName API"
-$scopeId = if ($api.api.oauth2PermissionScopes.Count -gt 0) { $api.api.oauth2PermissionScopes[0].id } else { [guid]::NewGuid().ToString() }
-$roleAdminId = ($api.appRoles | Where-Object value -eq 'FinOps.Admin' | Select-Object -First 1).id
-if (-not $roleAdminId) { $roleAdminId = [guid]::NewGuid().ToString() }
-$roleReaderId = ($api.appRoles | Where-Object value -eq 'FinOps.Reader' | Select-Object -First 1).id
-if (-not $roleReaderId) { $roleReaderId = [guid]::NewGuid().ToString() }
+$existingScope = @($api.api.oauth2PermissionScopes) | Where-Object { $_ -and $_.value -eq 'Dashboard.Read' } | Select-Object -First 1
+$scopeId = if ($existingScope) { $existingScope.id } else { [guid]::NewGuid().ToString() }
+$existingAdmin = @($api.appRoles) | Where-Object { $_ -and $_.value -eq 'FinOps.Admin' } | Select-Object -First 1
+$roleAdminId = if ($existingAdmin) { $existingAdmin.id } else { [guid]::NewGuid().ToString() }
+$existingReader = @($api.appRoles) | Where-Object { $_ -and $_.value -eq 'FinOps.Reader' } | Select-Object -First 1
+$roleReaderId = if ($existingReader) { $existingReader.id } else { [guid]::NewGuid().ToString() }
 
 Invoke-Graph PATCH "/applications/$($api.id)" @{
     identifierUris         = @("api://$($api.appId)")
@@ -145,7 +147,7 @@ $gh = Get-OrCreateApp "$AppDisplayName GitHub Deploy"
 $ghSp = Get-OrCreateSp $gh.appId
 $fics = (Invoke-Graph GET "/applications/$($gh.id)/federatedIdentityCredentials").value
 foreach ($subject in @("repo:${GitHubRepo}:ref:refs/heads/$GitHubBranch", "repo:${GitHubRepo}:environment:production")) {
-    if (-not ($fics | Where-Object subject -eq $subject)) {
+    if (-not (@($fics) | Where-Object { $_ -and $_.subject -eq $subject })) {
         Invoke-Graph POST "/applications/$($gh.id)/federatedIdentityCredentials" @{
             name = ($subject -replace '[^a-zA-Z0-9-]', '-').Substring(0, [Math]::Min(120, $subject.Length))
             issuer = 'https://token.actions.githubusercontent.com'; subject = $subject; audiences = @('api://AzureADTokenExchange')
@@ -177,11 +179,9 @@ $vars = [ordered]@{
 Write-Host "`nVariáveis do repositório GitHub (Settings > Secrets and variables > Actions > Variables):" -ForegroundColor Green
 $vars.GetEnumerator() | ForEach-Object { Write-Host ("  {0,-22} {1}" -f $_.Key, $_.Value) }
 
-if (Get-Command gh -ErrorAction SilentlyContinue) {
-    $answer = Read-Host "`nGravar as variáveis em $GitHubRepo com o GitHub CLI? (s/N)"
-    if ($answer -match '^[sS]') {
-        $vars.GetEnumerator() | ForEach-Object { gh variable set $_.Key --body $_.Value --repo $GitHubRepo }
-    }
+if ($SetGitHubVariables -and (Get-Command gh -ErrorAction SilentlyContinue)) {
+    Write-Host "`nGravando variáveis em $GitHubRepo..." -ForegroundColor Cyan
+    $vars.GetEnumerator() | ForEach-Object { gh variable set $_.Key --body $_.Value --repo $GitHubRepo }
 }
 
 Write-Host "`nPróximos passos:" -ForegroundColor Yellow
