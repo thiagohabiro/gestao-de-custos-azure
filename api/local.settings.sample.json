@@ -1,0 +1,19 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "FUNCTIONS_WORKER_RUNTIME": "python",
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "AZURE_FUNCTIONS_ENVIRONMENT": "Development",
+    "AZURE_TENANT_ID": "<tenant-id>",
+    "API_CLIENT_ID": "<client-id do app registration da API>",
+    "API_SCOPE_NAME": "Dashboard.Read",
+    "SQL_SERVER": "<servidor>.database.windows.net",
+    "SQL_DATABASE": "finops",
+    "EXPORT_STORAGE_ACCOUNT_URL": "https://<storage-exports>.blob.core.windows.net",
+    "EXPORT_CONTAINER": "cost-exports",
+    "FX_DEFAULT_USD_BRL": "5.40",
+    "ANOMALY_MIN_DELTA_BRL": "50",
+    "AUTH_DISABLED_FOR_LOCAL_DEV": "false"
+  },
+  "Host": { "CORS": "http://localhost:8080", "CORSCredentials": false }
+}

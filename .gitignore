@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.python_packages/
+api/local.settings.json
+
+# Azure / IDE
+.azure/
+.vscode/
+.idea/
+*.log
+outputs.json
+
+# SO
+.DS_Store
+Thumbs.db

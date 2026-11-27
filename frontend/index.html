@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Azure FinOps</title>
+  <meta name="description" content="Controle de custos do Azure por assinatura, com orçamentos, previsão, anomalias, otimização e showback por tags.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f6cbd'/%3E%3Cpath d='M9 22V14M15 22V10M21 22v-6' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+  <script>
+    // aplica o tema salvo antes da renderização (evita "piscar")
+    try { var t = localStorage.getItem('finops.theme'); if (t) document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="login" class="login-screen hidden">
+    <div class="login-card">
+      <div class="brand-logo" style="width:48px;height:48px;border-radius:12px;display:grid;place-items:center;background:linear-gradient(135deg,#2b88d8,#0f6cbd)">
+        <svg class="icon" style="width:26px;height:26px;color:#fff" viewBox="0 0 24 24"><path d="M5 20V12M12 20V5M19 20v-8"/></svg>
+      </div>
+      <h1>Azure FinOps</h1>
+      <p>Controle de custos do Azure. Entre com sua conta corporativa para continuar.</p>
+      <button id="btn-login" class="btn primary" style="height:40px;padding:0 20px">Entrar com Microsoft Entra ID</button>
+      <p id="login-error" class="small" style="color:var(--critical-text)"></p>
+    </div>
+  </div>
+
+  <div id="app" class="hidden">
+    <header class="topbar">
+      <button class="icon-btn menu-toggle" id="menu-toggle" aria-label="Abrir menu">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <div class="brand">
+        <div class="brand-logo"><svg class="icon" style="color:#fff" viewBox="0 0 24 24"><path d="M5 20V12M12 20V5M19 20v-8"/></svg></div>
+        <span id="app-name">Azure FinOps</span><small>Gestão de custos</small>
+      </div>
+      <div class="spacer"></div>
+      <span class="fresh-pill" id="fresh-pill" title="Data do último custo disponível"><span class="dot"></span><span id="fresh-text">Carregando…</span></span>
+      <button class="icon-btn" id="theme-toggle" aria-label="Alternar tema claro/escuro" title="Alternar tema">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+      <button class="user-btn" id="user-btn" aria-haspopup="menu">
+        <span class="avatar" id="user-avatar">?</span>
+        <span class="who"><span id="user-name">—</span><small id="user-role">—</small></span>
+      </button>
+    </header>
+
+    <div class="shell">
+      <nav class="sidenav" id="sidenav" aria-label="Navegação principal">
+        <div class="nav-group">Custos</div>
+        <a href="#overview" data-view="overview"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span class="txt">Visão geral</span></a>
+        <a href="#analysis" data-view="analysis"><svg class="icon" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/></svg><span class="txt">Análise de custos</span></a>
+        <a href="#resources" data-view="resources"><svg class="icon" viewBox="0 0 24 24"><path d="M12 2l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg><span class="txt">Recursos</span></a>
+        <div class="nav-group">Controle</div>
+        <a href="#budgets" data-view="budgets"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg><span class="txt">Orçamentos</span></a>
+        <a href="#anomalies" data-view="anomalies"><svg class="icon" viewBox="0 0 24 24"><path d="M12 3l9.5 17h-19L12 3z"/><path d="M12 10v4M12 17.5v.01"/></svg><span class="txt">Anomalias</span><span class="badge count-badge hidden" id="nav-anomalies"></span></a>
+        <a href="#optimization" data-view="optimization"><svg class="icon" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg><span class="txt">Otimização</span></a>
+        <a href="#tags" data-view="tags"><svg class="icon" viewBox="0 0 24 24"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg><span class="txt">Tags e showback</span></a>
+        <div class="nav-group admin-only hidden">Administração</div>
+        <a href="#admin" data-view="admin" class="admin-only hidden"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="txt">Configurações</span></a>
+      </nav>
+
+      <main id="main">
+        <div class="page-head">
+          <div>
+            <h1 id="page-title">Visão geral</h1>
+            <div class="sub" id="page-sub"></div>
+          </div>
+          <div class="actions" id="page-actions"></div>
+        </div>
+        <div class="filterbar" id="filterbar" role="toolbar" aria-label="Filtros"></div>
+        <div id="notices"></div>
+        <section id="view" aria-live="polite"></section>
+      </main>
+    </div>
+    <aside class="drawer" id="drawer" aria-hidden="true"></aside>
+  </div>
+
+  <div class="loading-bar" id="loading-bar"></div>
+  <div class="toasts" id="toasts" role="status"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.10.0/lib/msal-browser.min.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/mock.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/views/overview.js"></script>
+  <script src="js/views/analysis.js"></script>
+  <script src="js/views/resources.js"></script>
+  <script src="js/views/budgets.js"></script>
+  <script src="js/views/anomalies.js"></script>
+  <script src="js/views/optimization.js"></script>
+  <script src="js/views/tags.js"></script>
+  <script src="js/views/admin.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

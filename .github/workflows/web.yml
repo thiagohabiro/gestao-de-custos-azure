@@ -1,0 +1,46 @@
+name: web
+
+# Publica o portal HTML no site estático do Storage Account ($web).
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['frontend/**', '.github/workflows/web.yml']
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency: web
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login no Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Gerar config.js
+        env:
+          TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          SPA_CLIENT_ID: ${{ vars.SPA_CLIENT_ID }}
+          API_CLIENT_ID: ${{ vars.API_CLIENT_ID }}
+        run: |
+          host=$(az functionapp list -g "${{ vars.AZURE_RG }}" --query "[?starts_with(name, 'func-${{ vars.PREFIX }}-finops')].defaultHostName | [0]" -o tsv)
+          printf 'window.FINOPS_CONFIG = {\n  mock: false,\n  tenantId: "%s",\n  clientId: "%s",\n  apiScope: "api://%s/Dashboard.Read",\n  apiBaseUrl: "https://%s/api",\n  appName: "Azure FinOps",\n  version: "%s"\n};\n' \
+            "$TENANT_ID" "$SPA_CLIENT_ID" "$API_CLIENT_ID" "$host" "${GITHUB_SHA::7}" > frontend/js/config.js
+          cat frontend/js/config.js
+
+      - name: Publicar no $web
+        run: |
+          acct=$(az storage account list -g "${{ vars.AZURE_RG }}" --query "[?starts_with(name, 'st${{ vars.PREFIX }}web')].name | [0]" -o tsv)
+          az storage blob upload-batch --account-name "$acct" --auth-mode login -d '$web' -s frontend --overwrite \
+            --content-cache-control "no-cache" -o none
+          echo "Site: $(az storage account show -n "$acct" --query primaryEndpoints.web -o tsv)" >> "$GITHUB_STEP_SUMMARY"

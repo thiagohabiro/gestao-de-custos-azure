@@ -1,0 +1,49 @@
+name: api
+
+# Publica a Azure Function (API + jobs de ingestão) no plano Flex Consumption.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['api/**', '.github/workflows/api.yml']
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency: api
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Verificar sintaxe
+        run: python -m compileall -q api
+
+      - name: Login no Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Descobrir nome da Function App
+        id: names
+        run: |
+          name=$(az functionapp list -g "${{ vars.AZURE_RG }}" --query "[?starts_with(name, 'func-${{ vars.PREFIX }}-finops')].name | [0]" -o tsv)
+          echo "functionAppName=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy (remote build)
+        uses: Azure/functions-action@v1
+        with:
+          app-name: ${{ steps.names.outputs.functionAppName }}
+          package: api
+          sku: flexconsumption
+          remote-build: true

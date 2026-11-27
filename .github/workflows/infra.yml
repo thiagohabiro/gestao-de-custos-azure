@@ -1,0 +1,92 @@
+name: infra
+
+# Provisiona a infraestrutura (Bicep), habilita o site estático e aplica os scripts do banco.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['infra/**', 'sql/**', '.github/workflows/infra.yml']
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency: infra
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login no Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy Bicep
+        id: bicep
+        run: |
+          az deployment group create \
+            --resource-group "${{ vars.AZURE_RG }}" \
+            --name "finops-${{ github.run_number }}" \
+            --template-file infra/main.bicep \
+            --parameters prefix="${{ vars.PREFIX }}" \
+                         location="${{ vars.AZURE_LOCATION }}" \
+                         sqlAdminGroupObjectId="${{ vars.SQL_ADMIN_GROUP_ID }}" \
+                         sqlAdminGroupName="${{ vars.SQL_ADMIN_GROUP_NAME }}" \
+                         apiClientId="${{ vars.API_CLIENT_ID }}" \
+                         deployPrincipalId="${{ vars.AZURE_DEPLOY_SP_ID }}" \
+            --query properties.outputs -o json > outputs.json
+          for k in webStorageName webEndpoint functionAppName functionPrincipalId apiBaseUrl sqlServerFqdn sqlServerName sqlDatabaseName dataStorageId; do
+            echo "$k=$(jq -r ".$k.value" outputs.json)" >> "$GITHUB_OUTPUT"
+          done
+          {
+            echo "| Saída | Valor |"
+            echo "|---|---|"
+            jq -r 'to_entries[] | "| \(.key) | \(.value.value) |"' outputs.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Habilitar site estático
+        run: |
+          acct="${{ steps.bicep.outputs.webStorageName }}"
+          if ! az storage blob service-properties update --account-name "$acct" --static-website \
+                --index-document index.html --404-document index.html --auth-mode login -o none; then
+            echo "OAuth não aceito para service-properties; usando chave temporariamente"
+            az storage account update -n "$acct" -g "${{ vars.AZURE_RG }}" --allow-shared-key-access true -o none
+            key=$(az storage account keys list -n "$acct" -g "${{ vars.AZURE_RG }}" --query "[0].value" -o tsv)
+            az storage blob service-properties update --account-name "$acct" --account-key "$key" --static-website \
+                --index-document index.html --404-document index.html -o none
+            az storage account update -n "$acct" -g "${{ vars.AZURE_RG }}" --allow-shared-key-access false -o none
+          fi
+
+      - name: Instalar go-sqlcmd
+        run: |
+          curl -sSL https://github.com/microsoft/go-sqlcmd/releases/download/v1.8.2/sqlcmd-linux-amd64.tar.bz2 | tar -xj -C /tmp
+          sudo mv /tmp/sqlcmd /usr/local/bin/sqlcmd-go
+
+      - name: Liberar IP do runner no firewall do SQL
+        run: |
+          ip=$(curl -s https://api.ipify.org)
+          az sql server firewall-rule create -g "${{ vars.AZURE_RG }}" -s "${{ steps.bicep.outputs.sqlServerName }}" \
+            -n "gha-${{ github.run_id }}" --start-ip-address "$ip" --end-ip-address "$ip" -o none
+
+      - name: Aplicar scripts do banco
+        run: |
+          for f in sql/001_schema.sql sql/002_procedures.sql sql/003_seed_and_permissions.sql; do
+            echo "::group::$f"
+            sqlcmd-go -S "tcp:${{ steps.bicep.outputs.sqlServerFqdn }},1433" -d "${{ steps.bicep.outputs.sqlDatabaseName }}" \
+              --authentication-method ActiveDirectoryDefault -b -l 120 -i "$f" \
+              -v FunctionAppName="${{ steps.bicep.outputs.functionAppName }}" \
+              -v AdminGroupObjectId="${{ vars.FINOPS_ADMIN_GROUP_ID }}"
+            echo "::endgroup::"
+          done
+
+      - name: Remover IP do runner do firewall
+        if: always()
+        run: |
+          az sql server firewall-rule delete -g "${{ vars.AZURE_RG }}" -s "${{ steps.bicep.outputs.sqlServerName }}" \
+            -n "gha-${{ github.run_id }}" -o none || true
