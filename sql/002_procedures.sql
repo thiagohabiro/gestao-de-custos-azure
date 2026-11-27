@@ -55,7 +55,8 @@ BEGIN
 
     /* Atualiza o inventário de tags com o último valor visto de cada recurso */
     ;WITH latest AS (
-        SELECT c.ResourceId, j.[key] AS TagKey, CAST(j.[value] AS NVARCHAR(256)) AS TagValue,
+        SELECT c.ResourceId, CAST(j.[key] AS NVARCHAR(256)) COLLATE DATABASE_DEFAULT AS TagKey,
+               CAST(j.[value] AS NVARCHAR(256)) COLLATE DATABASE_DEFAULT AS TagValue,
                c.ChargeDate,
                ROW_NUMBER() OVER (PARTITION BY c.ResourceId, j.[key] ORDER BY c.ChargeDate DESC) AS rn
         FROM cost.CostDaily c
