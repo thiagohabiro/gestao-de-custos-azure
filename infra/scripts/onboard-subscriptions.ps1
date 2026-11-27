@@ -64,6 +64,11 @@ function New-ExportBody([string]$SubId, [string]$Timeframe, $TimePeriod = $null,
     }
 }
 
+# a assinatura do storage de destino também precisa do provedor registrado
+$destSub = ($DataStorageId -split '/')[2]
+Write-Host "Registrando Microsoft.CostManagementExports na assinatura do storage ($destSub)..."
+az provider register --namespace Microsoft.CostManagementExports --subscription $destSub --wait | Out-Null
+
 if (-not $SubscriptionIds) {
     $SubscriptionIds = az account list --query "[?state=='Enabled'].id" -o tsv
 }
@@ -73,7 +78,7 @@ foreach ($sub in $SubscriptionIds) {
     Write-Host "`n=== $name ($sub) ===" -ForegroundColor Cyan
 
     Write-Host '  registrando Microsoft.CostManagementExports'
-    az provider register --namespace Microsoft.CostManagementExports --subscription $sub | Out-Null
+    az provider register --namespace Microsoft.CostManagementExports --subscription $sub --wait | Out-Null
 
     Write-Host '  criando export diário finops-focus-daily'
     $scope = "/subscriptions/$sub/providers/Microsoft.CostManagement/exports"
