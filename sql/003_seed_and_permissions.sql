@@ -5,9 +5,12 @@
    ===================================================================== */
 
 /* 1) Usuário do banco para a Managed Identity da Function App */
+/* WITH SID + TYPE = E dispensa a consulta ao diretório (funciona quando executado por service principal).
+   O SID é o client ID (appId) da Managed Identity. */
 IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = '$(FunctionAppName)')
 BEGIN
-    DECLARE @sql NVARCHAR(400) = N'CREATE USER [' + N'$(FunctionAppName)' + N'] FROM EXTERNAL PROVIDER';
+    DECLARE @sid NVARCHAR(100) = '0x' + CONVERT(NVARCHAR(64), CONVERT(VARBINARY(16), CAST('$(FunctionClientId)' AS UNIQUEIDENTIFIER)), 2);
+    DECLARE @sql NVARCHAR(400) = N'CREATE USER [$(FunctionAppName)] WITH SID = ' + @sid + N', TYPE = E';
     EXEC (@sql);
 END
 GO
