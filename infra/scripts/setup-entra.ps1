@@ -146,7 +146,16 @@ Write-Host "`n[5/6] Identidade do GitHub Actions (OIDC)" -ForegroundColor Cyan
 $gh = Get-OrCreateApp "$AppDisplayName GitHub Deploy"
 $ghSp = Get-OrCreateSp $gh.appId
 $fics = (Invoke-Graph GET "/applications/$($gh.id)/federatedIdentityCredentials").value
-foreach ($subject in @("repo:${GitHubRepo}:ref:refs/heads/$GitHubBranch", "repo:${GitHubRepo}:environment:production")) {
+$subjects = @("repo:${GitHubRepo}:ref:refs/heads/$GitHubBranch", "repo:${GitHubRepo}:environment:production")
+# Repositórios novos usam subject com IDs imutáveis: repo:<owner>@<ownerId>/<repo>@<repoId>:...
+if (Get-Command gh -ErrorAction SilentlyContinue) {
+    $ids = gh api "repos/$GitHubRepo" --jq '[.owner.login, .owner.id, .name, .id] | join(" ")' 2>$null
+    if ($LASTEXITCODE -eq 0 -and $ids) {
+        $o, $oid, $r, $rid = $ids -split ' '
+        $subjects += @("repo:$o@$oid/$r@${rid}:ref:refs/heads/$GitHubBranch", "repo:$o@$oid/$r@${rid}:environment:production")
+    }
+}
+foreach ($subject in $subjects) {
     if (-not (@($fics) | Where-Object { $_ -and $_.subject -eq $subject })) {
         Invoke-Graph POST "/applications/$($gh.id)/federatedIdentityCredentials" @{
             name = ($subject -replace '[^a-zA-Z0-9-]', '-').Substring(0, [Math]::Min(120, $subject.Length))
