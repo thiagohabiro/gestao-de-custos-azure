@@ -81,7 +81,8 @@ jobs:
             sqlcmd-go -S "tcp:${{ steps.bicep.outputs.sqlServerFqdn }},1433" -d "${{ steps.bicep.outputs.sqlDatabaseName }}" \
               --authentication-method ActiveDirectoryDefault -b -l 120 -i "$f" \
               -v FunctionAppName="${{ steps.bicep.outputs.functionAppName }}" \
-              -v AdminGroupObjectId="${{ vars.FINOPS_ADMIN_GROUP_ID }}"               -v FunctionClientId="${{ vars.FUNCTION_MI_CLIENT_ID }}"
+              -v AdminGroupObjectId="${{ vars.FINOPS_ADMIN_GROUP_ID }}" \
+              -v FunctionClientId="${{ vars.FUNCTION_MI_CLIENT_ID }}"
             echo "::endgroup::"
           done
 
