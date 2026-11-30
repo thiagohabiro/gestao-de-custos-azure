@@ -33,12 +33,17 @@ param extraCorsOrigins array = []
 @description('Domínio customizado do portal (via Azure Front Door, certificado gerenciado). Vazio = sem Front Door.')
 param customDomain string = ''
 
-param tags object = {
+@description('Ambiente: producao ou dev (vira a tag "ambiente")')
+@allowed([ 'producao', 'dev' ])
+param ambiente string = 'producao'
+
+param extraTags object = {
   'centro-de-custo': 'ti-finops'
-  ambiente: 'prod'
   aplicacao: 'finops-dashboard'
   owner: 'finops'
 }
+
+var tags = union(extraTags, { ambiente: ambiente, projeto: 'custos' })
 
 var suffix = uniqueString(resourceGroup().id)
 var webStorageName = toLower('st${prefix}web${take(suffix, 6)}')
@@ -327,6 +332,7 @@ resource fdEndpoint 'Microsoft.Cdn/profiles/afdEndpoints@2024-02-01' = if (useFd
   parent: fd
   name: 'finops-${take(suffix, 6)}'
   location: 'global'
+  tags: tags
   properties: { enabledState: 'Enabled' }
 }
 
