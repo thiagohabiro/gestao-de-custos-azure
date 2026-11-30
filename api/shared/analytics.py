@@ -413,7 +413,7 @@ def commitment(flt: Filters, user: UserContext) -> dict:
                SUM(CASE WHEN c.CommitmentDiscountStatus = 'Used' THEN c.EffectiveCostBRL ELSE 0 END) AS used,
                SUM(CASE WHEN c.CommitmentDiscountStatus = 'Unused' THEN c.EffectiveCostBRL ELSE 0 END) AS unused
         {FROM} WHERE {where} AND c.CommitmentDiscountStatus IS NOT NULL
-        GROUP BY COALESCE(c.CommitmentDiscountName, N'(sem nome)') ORDER BY used + unused DESC""", params)
+        GROUP BY COALESCE(c.CommitmentDiscountName, N'(sem nome)') ORDER BY SUM(CASE WHEN c.CommitmentDiscountStatus IN ('Used','Unused') THEN c.EffectiveCostBRL ELSE 0 END) DESC""", params)
     for r in by_commit:
         tot = (r["used"] or 0) + (r["unused"] or 0)
         r["utilization"] = round((r["used"] or 0) / tot * 100, 2) if tot else None

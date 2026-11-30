@@ -270,19 +270,26 @@
     if (!me.subscriptions.length) document.getElementById('notices').innerHTML += `<div class="notice warn">${icon('alert')}<div>Nenhuma assinatura com dados carregados. Verifique os exports FOCUS e a ingestão em <a href="#admin">Configurações</a>.</div></div>`;
     FO.charts.seedColors('subscription', me.subscriptions.map(s => s.id));
 
+    const setTheme = mode => {   // 'light' | 'dark' | 'auto' (segue o sistema)
+      if (mode === 'auto') document.documentElement.removeAttribute('data-theme');
+      else document.documentElement.setAttribute('data-theme', mode);
+      try { mode === 'auto' ? localStorage.removeItem('finops.theme') : localStorage.setItem('finops.theme', mode); } catch (e) { /* armazenamento indisponível */ }
+      renderView();
+    };
     document.getElementById('theme-toggle').onclick = () => {
       const cur = document.documentElement.getAttribute('data-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-      const next = cur === 'dark' ? 'light' : 'dark';
-      document.documentElement.setAttribute('data-theme', next);
-      try { localStorage.setItem('finops.theme', next); } catch (e) { /* armazenamento indisponível */ }
-      renderView();
+      setTheme(cur === 'dark' ? 'light' : 'dark');
     };
     document.getElementById('menu-toggle').onclick = () => document.getElementById('sidenav').classList.toggle('open');
     document.getElementById('user-btn').onclick = e => {
       const pop = ui.popover(e.currentTarget, `<div class="pop-head"><div class="pop-title">${esc(me.name)}</div><div class="small muted">${esc(me.upn)}</div>
         <div>${me.isAdmin ? ui.status('info', 'Administrador FinOps') : ui.status('good', 'Leitor')}</div>
         <div class="small muted">${me.subscriptions.length} assinatura(s) visível(is)</div></div>
-        <div class="pop-body"><div class="opt" id="logout">${icon('logout')}<span class="lbl">Sair</span></div></div>`);
+        <div class="pop-body"><div class="small muted" style="padding:4px 8px">Tema</div>
+        ${[['light', 'Claro'], ['dark', 'Escuro'], ['auto', 'Automático (sistema)']].map(([k, l]) =>
+          `<div class="opt" data-theme-opt="${k}"><span class="lbl">${(document.documentElement.getAttribute('data-theme') || 'auto') === k ? '✓ ' : ''}${l}</span></div>`).join('')}
+        <div class="opt" id="logout">${icon('logout')}<span class="lbl">Sair</span></div></div>`);
+      pop.querySelectorAll('[data-theme-opt]').forEach(o => o.onclick = () => { ui.closePopover(); setTheme(o.dataset.themeOpt); });
       pop.querySelector('#logout').onclick = () => FO.auth.logout();
     };
     FO.$$('.sidenav a').forEach(a => a.addEventListener('click', e => { e.preventDefault(); app.go(a.dataset.view); }));
