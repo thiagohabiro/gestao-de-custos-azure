@@ -317,74 +317,29 @@ resource raDeployWeb 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 }
 
 // ------------------------------------------------------------------ saídas
-// ---------- Azure Front Door (domínio customizado + HTTPS gerenciado) ----------
+// ---------- Azure Front Door (profile compartilhado em outro RG) ----------
+@description('Resource group do Front Door compartilhado')
+param frontDoorResourceGroup string = 'rg-shared-edge'
+@description('Nome do profile Front Door compartilhado')
+param frontDoorProfileName string = 'afd-nwe-shared'
+
 var useFd = !empty(customDomain)
 var webHost = replace(replace(webStorage.properties.primaryEndpoints.web, 'https://', ''), '/', '')
 
-resource fd 'Microsoft.Cdn/profiles@2024-02-01' = if (useFd) {
-  name: 'afd-${prefix}-finops'
-  location: 'global'
-  tags: tags
-  sku: { name: 'Standard_AzureFrontDoor' }
-}
-
-resource fdEndpoint 'Microsoft.Cdn/profiles/afdEndpoints@2024-02-01' = if (useFd) {
-  parent: fd
-  name: 'finops-${take(suffix, 6)}'
-  location: 'global'
-  tags: tags
-  properties: { enabledState: 'Enabled' }
-}
-
-resource fdOriginGroup 'Microsoft.Cdn/profiles/originGroups@2024-02-01' = if (useFd) {
-  parent: fd
-  name: 'web'
-  properties: {
-    loadBalancingSettings: { sampleSize: 4, successfulSamplesRequired: 3, additionalLatencyInMilliseconds: 50 }
-    healthProbeSettings: { probePath: '/index.html', probeRequestType: 'HEAD', probeProtocol: 'Https', probeIntervalInSeconds: 240 }
+module fdSite 'modules/frontdoor-site.bicep' = if (useFd) {
+  name: 'fd-site-finops'
+  scope: resourceGroup(frontDoorResourceGroup)
+  params: {
+    profileName: frontDoorProfileName
+    siteName: 'finops-${take(suffix, 6)}'
+    originHost: webHost
+    customDomain: customDomain
+    tags: tags
   }
 }
 
-resource fdOrigin 'Microsoft.Cdn/profiles/originGroups/origins@2024-02-01' = if (useFd) {
-  parent: fdOriginGroup
-  name: 'static-web'
-  properties: {
-    hostName: webHost
-    originHostHeader: webHost
-    httpsPort: 443
-    httpPort: 80
-    priority: 1
-    weight: 1000
-    enforceCertificateNameCheck: true
-  }
-}
-
-resource fdDomain 'Microsoft.Cdn/profiles/customDomains@2024-02-01' = if (useFd) {
-  parent: fd
-  name: replace(customDomain, '.', '-')
-  properties: {
-    hostName: customDomain
-    tlsSettings: { certificateType: 'ManagedCertificate', minimumTlsVersion: 'TLS12' }
-  }
-}
-
-resource fdRoute 'Microsoft.Cdn/profiles/afdEndpoints/routes@2024-02-01' = if (useFd) {
-  parent: fdEndpoint
-  name: 'default'
-  dependsOn: [ fdOrigin ]
-  properties: {
-    originGroup: { id: fdOriginGroup.id }
-    customDomains: [ { id: fdDomain.id } ]
-    supportedProtocols: [ 'Http', 'Https' ]
-    httpsRedirect: 'Enabled'
-    forwardingProtocol: 'HttpsOnly'
-    linkToDefaultDomain: 'Enabled'
-    patternsToMatch: [ '/*' ]
-  }
-}
-
-output frontDoorHost string = useFd ? fdEndpoint!.properties.hostName : ''
-output customDomainValidationToken string = useFd ? fdDomain!.properties.validationProperties.validationToken : ''
+output frontDoorHost string = useFd ? fdSite!.outputs.endpointHost : ''
+output customDomainValidationToken string = useFd ? fdSite!.outputs.validationToken : ''
 
 output webStorageName string = webStorage.name
 output webEndpoint string = webStorage.properties.primaryEndpoints.web
