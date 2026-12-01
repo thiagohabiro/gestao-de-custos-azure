@@ -308,6 +308,13 @@
 
   /* ---------------------------------------------------------------- inicialização */
   async function start() {
+    if (!FO.auth.molduraPermitida()) {
+      // Emoldurado por um site que não é o Newave Core: não carrega nada (proteção contra clickjacking).
+      document.body.innerHTML = `<div class="login-screen"><div class="login-card"><h1>Abra no endereço próprio</h1>
+        <p>Este portal só pode ser exibido dentro do Newave Core.</p>
+        <a class="btn primary" href="${esc(location.origin + location.pathname)}" target="_blank" rel="noopener">Abrir o portal</a></div></div>`;
+      return;
+    }
     try {
       const account = await FO.auth.init();
       if (!account) {

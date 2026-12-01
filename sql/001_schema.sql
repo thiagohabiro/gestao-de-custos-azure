@@ -277,3 +277,26 @@ GO
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_IngestionLog_Manifest')
     CREATE INDEX IX_IngestionLog_Manifest ON etl.IngestionLog (ManifestPath, ManifestETag) INCLUDE (Status);
 GO
+
+/* ---------------------------------------------------------------------
+   Outbox de eventos (Newave Core, ADR-012)
+   O evento é gravado aqui na MESMA transação do fato (ex.: anomalia nova) e
+   enviado depois ao Service Bus próprio pelo publicador (timer).
+   Barramento fora do ar atrasa o evento, nunca a operação.
+   Payload = envelope CloudEvents 1.0, sem dado sensível.
+   --------------------------------------------------------------------- */
+IF OBJECT_ID('finops.EventOutbox') IS NULL
+CREATE TABLE finops.EventOutbox (
+    EventId      UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_EventOutbox PRIMARY KEY,   -- = id do CloudEvent e MessageId no Service Bus
+    EventType    NVARCHAR(100)    NOT NULL,                                          -- ex.: custo.anomalia
+    Payload      NVARCHAR(MAX)    NOT NULL,
+    CreatedAt    DATETIME2(3)     NOT NULL CONSTRAINT DF_EventOutbox_CreatedAt DEFAULT SYSUTCDATETIME(),
+    SentAt       DATETIME2(3)     NULL,
+    Attempts     INT              NOT NULL CONSTRAINT DF_EventOutbox_Attempts DEFAULT 0,
+    LastError    NVARCHAR(1000)   NULL,
+    CONSTRAINT CK_EventOutbox_Json CHECK (ISJSON(Payload) = 1)
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_EventOutbox_Pendentes')
+    CREATE INDEX IX_EventOutbox_Pendentes ON finops.EventOutbox (CreatedAt) INCLUDE (EventType) WHERE SentAt IS NULL;
+GO
