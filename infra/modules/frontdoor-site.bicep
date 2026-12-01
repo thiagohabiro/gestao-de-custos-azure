@@ -7,6 +7,10 @@ param originHost string
 param customDomain string
 param tags object = {}
 param probePath string = '/index.html'
+@description('Origens que podem emoldurar o site (CSP frame-ancestors). Vazio = não cria rule set.')
+param frameAncestors array = []
+
+var aplicaCsp = !empty(frameAncestors)
 
 resource fd 'Microsoft.Cdn/profiles@2024-02-01' existing = {
   name: profileName
@@ -52,11 +56,39 @@ resource domain 'Microsoft.Cdn/profiles/customDomains@2024-02-01' = {
   }
 }
 
+// Cabeçalhos de segurança do site (o site estático do Storage não envia cabeçalhos próprios).
+// O portal só pode ser emoldurado pelo Newave Core. Sem X-Frame-Options (ele não aceita lista de origens).
+resource ruleSet 'Microsoft.Cdn/profiles/ruleSets@2024-02-01' = if (aplicaCsp) {
+  parent: fd
+  name: replace('${siteName}cabecalhos', '-', '')
+}
+
+resource ruleCsp 'Microsoft.Cdn/profiles/ruleSets/rules@2024-02-01' = if (aplicaCsp) {
+  parent: ruleSet
+  name: 'csp'
+  properties: {
+    order: 1
+    conditions: []
+    actions: [
+      {
+        name: 'ModifyResponseHeader'
+        parameters: {
+          typeName: 'DeliveryRuleHeaderActionParameters'
+          headerAction: 'Overwrite'
+          headerName: 'Content-Security-Policy'
+          value: 'frame-ancestors \'self\' ${join(frameAncestors, ' ')}'
+        }
+      }
+    ]
+  }
+}
+
 resource route 'Microsoft.Cdn/profiles/afdEndpoints/routes@2024-02-01' = {
   parent: endpoint
   name: 'default'
-  dependsOn: [ origin ]
+  dependsOn: [ origin, ruleCsp ]
   properties: {
+    ruleSets: aplicaCsp ? [ { id: ruleSet.id } ] : []
     originGroup: { id: og.id }
     customDomains: [ { id: domain.id } ]
     supportedProtocols: [ 'Http', 'Https' ]

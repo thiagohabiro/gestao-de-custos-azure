@@ -8,7 +8,7 @@ from typing import Callable
 
 import azure.functions as func
 
-from shared import admin, analytics, jobs
+from shared import admin, analytics, eventos, jobs
 from shared.auth import AuthError, UserContext, authenticate, require_admin
 from shared.filters import FilterError, parse
 
@@ -242,7 +242,8 @@ def admin_ingestion(req, user):
 def admin_run(req, user):
     require_admin(user)
     job = req.route_params["job"]
-    runners = {"ingest": jobs_ingest, "advisor": jobs.sync_advisor, "fx": jobs.sync_fx, "anomalies": jobs.run_anomaly_detection}
+    runners = {"ingest": jobs_ingest, "advisor": jobs.sync_advisor, "fx": jobs.sync_fx, "anomalies": jobs.run_anomaly_detection,
+               "eventos": eventos.publicar_pendentes}
     if job not in runners:
         raise FilterError("Job inválido")
     admin.audit(user, "job.run", job)
@@ -276,6 +277,13 @@ def timer_fx(timer: func.TimerRequest) -> None:
 @app.timer_trigger(arg_name="timer", schedule="0 30 8 * * *", run_on_startup=False)
 def timer_anomalies(timer: func.TimerRequest) -> None:
     logging.info("Anomalias: %s", jobs.run_anomaly_detection())
+
+
+# Publicador do outbox (custo.anomalia -> Service Bus próprio). De hora em hora, logo depois da ingestão,
+# para não acordar o Azure SQL serverless fora dos horários em que ele já está ativo.
+@app.timer_trigger(arg_name="timer", schedule="0 20 * * * *", run_on_startup=False)
+def timer_outbox(timer: func.TimerRequest) -> None:
+    logging.info("Outbox de eventos: %s", eventos.publicar_pendentes())
 
 
 @app.timer_trigger(arg_name="timer", schedule="0 0 3 * * 0", run_on_startup=False)

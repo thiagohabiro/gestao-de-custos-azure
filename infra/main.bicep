@@ -37,6 +37,25 @@ param customDomain string = ''
 @allowed([ 'producao', 'dev' ])
 param ambiente string = 'producao'
 
+@description('Tópico do evento custo.anomalia no Service Bus próprio (catálogo de eventos do Core, doc 06: "custos")')
+param topicoCustos string = 'custos'
+
+@description('Principal ID da identidade gerenciada da Central TI (ti-chamados), assinante de custo.anomalia. Vazio = cria a subscription sem papel.')
+param centralTiPrincipalId string = ''
+
+@description('Grupo de ações para o alerta de dead-letter (opcional)')
+param grupoAcoesId string = ''
+
+@description('Origens do Newave Core que podem emoldurar o portal (CSP frame-ancestors)')
+param origensCore array = [
+  'https://core.nwenergia.com.br'
+  'https://core-teste.nwenergia.com.br'
+]
+
+@description('''Aplica o cabeçalho CSP frame-ancestors na rota do FinOps no Front Door compartilhado.
+ATENÇÃO: cria um rule set dentro do profile em rg-shared-edge. Só ligue com autorização do dono (exceção à ADR-012).''')
+param cabecalhosNoFrontDoor bool = false
+
 param extraTags object = {
   'centro-de-custo': 'ti-finops'
   aplicacao: 'finops-dashboard'
@@ -253,6 +272,9 @@ resource func 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'EXPORT_CONTAINER', value: exportsContainer.name }
         { name: 'FX_DEFAULT_USD_BRL', value: '5.40' }
         { name: 'ANOMALY_MIN_DELTA_BRL', value: '50' }
+        // Outbox -> Service Bus próprio (ADR-012), com identidade gerenciada
+        { name: 'MODULO_SERVICEBUS__fullyQualifiedNamespace', value: '${sb.name}.servicebus.windows.net' }
+        { name: 'TOPICO_CUSTO_ANOMALIA', value: topicoCustos }
       ]
     }
     functionAppConfig: {
@@ -316,6 +338,93 @@ resource raDeployWeb 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   }
 }
 
+// ------------------------------------------------------------------ eventos do Newave Core (ADR-012)
+// Barramento PRÓPRIO do FinOps: o módulo é dono do tópico que publica (custo.anomalia).
+// Quem assina recebe uma subscription aqui, com papel de leitura só nela.
+var roleServiceBusDataSender = '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39'
+var roleServiceBusDataReceiver = '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0'
+
+resource sb 'Microsoft.ServiceBus/namespaces@2022-10-01-preview' = {
+  name: 'sb-${prefix}-finops-${take(suffix, 6)}'
+  location: location
+  tags: tags
+  sku: { name: 'Standard', tier: 'Standard' }
+  properties: {
+    disableLocalAuth: true
+    minimumTlsVersion: '1.2'
+  }
+}
+
+resource sbTopico 'Microsoft.ServiceBus/namespaces/topics@2022-10-01-preview' = {
+  parent: sb
+  name: topicoCustos
+  properties: {
+    defaultMessageTimeToLive: 'P14D'
+    requiresDuplicateDetection: true
+    duplicateDetectionHistoryTimeWindow: 'PT1H'
+  }
+}
+
+// Subscription da Central TI (módulo ti-chamados do Core)
+resource sbCentralTi 'Microsoft.ServiceBus/namespaces/topics/subscriptions@2022-10-01-preview' = {
+  parent: sbTopico
+  name: 'ti-chamados'
+  properties: {
+    maxDeliveryCount: 10
+    lockDuration: 'PT1M'
+    deadLetteringOnMessageExpiration: true
+  }
+}
+
+resource raFuncSbSender 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: sbTopico
+  name: guid(sbTopico.id, func.id, roleServiceBusDataSender)
+  properties: {
+    principalId: func.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleServiceBusDataSender)
+  }
+}
+
+resource raCentralTiReceiver 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(centralTiPrincipalId)) {
+  scope: sbCentralTi
+  name: guid(sbCentralTi.id, centralTiPrincipalId, roleServiceBusDataReceiver)
+  properties: {
+    principalId: centralTiPrincipalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleServiceBusDataReceiver)
+  }
+}
+
+// Alerta a partir de 1 mensagem na dead-letter (doc 06 do Core): avisa o dono do FinOps.
+resource alertaDeadLetter 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+  name: 'alerta-deadletter-${prefix}-finops'
+  location: 'global'
+  tags: tags
+  properties: {
+    severity: 2
+    enabled: true
+    scopes: [ sb.id ]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT15M'
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allOf: [
+        {
+          name: 'deadletter'
+          metricName: 'DeadletteredMessages'
+          metricNamespace: 'Microsoft.ServiceBus/namespaces'
+          operator: 'GreaterThan'
+          threshold: 0
+          timeAggregation: 'Maximum'
+          criterionType: 'StaticThresholdCriterion'
+        }
+      ]
+    }
+    actions: empty(grupoAcoesId) ? [] : [ { actionGroupId: grupoAcoesId } ]
+  }
+}
+
 // ------------------------------------------------------------------ saídas
 // ---------- Azure Front Door (profile compartilhado em outro RG) ----------
 @description('Resource group do Front Door compartilhado')
@@ -335,6 +444,8 @@ module fdSite 'modules/frontdoor-site.bicep' = if (useFd) {
     originHost: webHost
     customDomain: customDomain
     tags: tags
+    // CSP só com autorização do dono: grava um rule set no profile compartilhado (rg-shared-edge)
+    frameAncestors: cabecalhosNoFrontDoor ? origensCore : []
   }
 }
 
@@ -351,3 +462,5 @@ output apiBaseUrl string = 'https://${func.properties.defaultHostName}/api'
 output sqlServerFqdn string = sql.properties.fullyQualifiedDomainName
 output sqlServerName string = sql.name
 output sqlDatabaseName string = sqlDatabaseName
+output serviceBusNamespace string = '${sb.name}.servicebus.windows.net'
+output serviceBusTopico string = sbTopico.name

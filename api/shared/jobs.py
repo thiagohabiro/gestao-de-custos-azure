@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import logging
 import os
+import uuid
 from collections import defaultdict
 from datetime import date, timedelta
 
 import requests
 from azure.identity import DefaultAzureCredential
 
-from . import db
+from . import db, eventos
 from .forecast import detect_anomalies
 
 ARG_URL = "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01"
@@ -159,19 +160,37 @@ def run_anomaly_detection(lookback_days: int = 10) -> dict:
         series[(r["sub"], "Service", r["svc"])][d] += v
         series[(r["sub"], "ResourceGroup", r["rg"])][d] += v
 
-    found = 0
-    for (sub, dim, val), s in series.items():
-        threshold = min_delta * (2 if dim == "Subscription" else 1)
-        for a in detect_anomalies(dict(s), check_from, last, min_delta=threshold):
-            db.execute("""MERGE finops.Anomaly AS t
-                USING (SELECT ? AS d, ? AS sub, ? AS dim, ? AS val) s
-                ON t.AnomalyDate = s.d AND t.SubscriptionId = s.sub AND t.Dimension = s.dim AND t.DimensionValue = s.val
-                WHEN MATCHED THEN UPDATE SET ActualCost=?, ExpectedCost=?, UpperBound=?, DeltaCost=?, DeltaPct=?, Score=?, Severity=?
-                WHEN NOT MATCHED THEN INSERT (AnomalyDate, SubscriptionId, Dimension, DimensionValue, ActualCost, ExpectedCost,
-                     UpperBound, DeltaCost, DeltaPct, Score, Severity) VALUES (?,?,?,?,?,?,?,?,?,?,?);""",
-                [a["date"], sub, dim, val[:260],
-                 a["actual"], a["expected"], a["upper"], a["delta"], a["deltaPct"], a["score"], a["severity"],
-                 a["date"], sub, dim, val[:260], a["actual"], a["expected"], a["upper"], a["delta"], a["deltaPct"], a["score"], a["severity"]])
-            found += 1
+    # MERGE da anomalia e gravação do evento custo.anomalia no outbox na MESMA transação (ADR-012).
+    # Só anomalia nova (INSERT) gera evento; recalcular uma anomalia existente não publica de novo.
+    found = novas = eventos_gravados = 0
+    correlationid = f"anomalias-{uuid.uuid4()}"
+    with db.cursor(autocommit=False) as cur:
+        for (sub, dim, val), s in series.items():
+            threshold = min_delta * (2 if dim == "Subscription" else 1)
+            for a in detect_anomalies(dict(s), check_from, last, min_delta=threshold):
+                cur.execute("""SET NOCOUNT ON;
+                    MERGE finops.Anomaly AS t
+                    USING (SELECT ? AS d, ? AS sub, ? AS dim, ? AS val) s
+                    ON t.AnomalyDate = s.d AND t.SubscriptionId = s.sub AND t.Dimension = s.dim AND t.DimensionValue = s.val
+                    WHEN MATCHED THEN UPDATE SET ActualCost=?, ExpectedCost=?, UpperBound=?, DeltaCost=?, DeltaPct=?, Score=?, Severity=?
+                    WHEN NOT MATCHED THEN INSERT (AnomalyDate, SubscriptionId, Dimension, DimensionValue, ActualCost, ExpectedCost,
+                         UpperBound, DeltaCost, DeltaPct, Score, Severity) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                    OUTPUT $action;""",
+                    [a["date"], sub, dim, val[:260],
+                     a["actual"], a["expected"], a["upper"], a["delta"], a["deltaPct"], a["score"], a["severity"],
+                     a["date"], sub, dim, val[:260], a["actual"], a["expected"], a["upper"], a["delta"], a["deltaPct"], a["score"], a["severity"]])
+                row = cur.fetchone()
+                found += 1
+                if row and row[0] == "INSERT":
+                    novas += 1
+                    evento = eventos.custo_anomalia(sub, dim, val[:260], a["date"], a["delta"], correlationid)
+                    if evento:
+                        eventos.gravar(cur, evento)
+                        eventos_gravados += 1
     db.execute("INSERT INTO etl.IngestionLog (Source, RowsLoaded, Status, FinishedAt) VALUES ('Anomaly', ?, 'Succeeded', SYSUTCDATETIME())", [found])
-    return {"anomalies": found}
+    if eventos_gravados:
+        try:  # envio imediato é só otimização; o timer do outbox garante a entrega
+            eventos.publicar_pendentes()
+        except Exception:  # noqa: BLE001
+            logging.exception("Outbox: envio imediato falhou; o timer tenta de novo")
+    return {"anomalies": found, "novas": novas, "eventos": eventos_gravados}

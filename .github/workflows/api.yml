@@ -27,6 +27,11 @@ jobs:
       - name: Verificar sintaxe
         run: python -m compileall -q api
 
+      - name: Testes (pytest)
+        run: |
+          pip install pytest==8.3.4
+          python -m pytest -q api/tests
+
       - name: Login no Azure (OIDC)
         uses: azure/login@v2
         with:

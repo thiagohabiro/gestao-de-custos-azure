@@ -42,6 +42,7 @@ jobs:
                          deployPrincipalId="${{ vars.AZURE_DEPLOY_SP_ID }}" \
                          customDomain="${{ vars.CUSTOM_DOMAIN }}" \
                          ambiente="${{ vars.AMBIENTE || 'producao' }}" \
+                         centralTiPrincipalId="${{ vars.CENTRAL_TI_PRINCIPAL_ID }}" \
             --query properties.outputs -o json > outputs.json
           for k in webStorageName webEndpoint functionAppName functionPrincipalId apiBaseUrl sqlServerFqdn sqlServerName sqlDatabaseName dataStorageId; do
             echo "$k=$(jq -r ".$k.value" outputs.json)" >> "$GITHUB_OUTPUT"

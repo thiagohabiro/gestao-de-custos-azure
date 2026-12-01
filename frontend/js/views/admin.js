@@ -104,7 +104,7 @@
 
   async function ingestion(el) {
     const data = await FO.api.get('admin/ingestion');
-    const jobs = [['ingest', 'Ingerir exports agora'], ['advisor', 'Atualizar Advisor e ociosos'], ['anomalies', 'Detectar anomalias'], ['fx', 'Atualizar câmbio (PTAX)']];
+    const jobs = [['ingest', 'Ingerir exports agora'], ['advisor', 'Atualizar Advisor e ociosos'], ['anomalies', 'Detectar anomalias'], ['fx', 'Atualizar câmbio (PTAX)'], ['eventos', 'Enviar eventos ao Core']];
     el.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${jobs.map(([j, l]) => `<button class="btn" data-job="${j}">${icon('refresh')}${l}</button>`).join('')}</div>
       <div class="grid g-12">${ui.card({ title: 'Atualização por assinatura', body: '<div id="i-fresh"></div>' })}${ui.card({ title: 'Últimas execuções', body: '<div id="i-logs"></div>' })}</div>`;
     const today = FO.date.today();
