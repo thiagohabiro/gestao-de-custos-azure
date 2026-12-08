@@ -104,3 +104,13 @@ def test_publicador_marca_enviados_e_registra_falhas():
 def test_publicador_sem_service_bus_nao_falha(monkeypatch):
     monkeypatch.delenv("MODULO_SERVICEBUS__fullyQualifiedNamespace", raising=False)
     assert eventos.publicar_pendentes()["enviados"] == 0
+
+
+def test_so_publica_anomalias_a_partir_da_ligacao_da_integracao():
+    assert eventos.deve_publicar(date(2026, 12, 10), "2026-12-10")
+    assert eventos.deve_publicar("2026-12-11", date(2026, 12, 10))
+    assert not eventos.deve_publicar(date(2026, 12, 9), "2026-12-10")
+
+
+def test_sem_data_de_corte_nada_e_publicado():
+    assert not eventos.deve_publicar(date(2026, 12, 10), None)

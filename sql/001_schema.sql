@@ -300,3 +300,17 @@ GO
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_EventOutbox_Pendentes')
     CREATE INDEX IX_EventOutbox_Pendentes ON finops.EventOutbox (CreatedAt) INCLUDE (EventType) WHERE SentAt IS NULL;
 GO
+
+/* Configurações do módulo. CoreEventosDesde = dia em que a integração com o Core foi ligada:
+   só anomalias desse dia em diante viram evento (as antigas não geram chamados de uma vez).
+   Gravado uma única vez, na primeira execução deste script. */
+IF OBJECT_ID('finops.ModuleSetting') IS NULL
+CREATE TABLE finops.ModuleSetting (
+    Name       NVARCHAR(100) NOT NULL CONSTRAINT PK_ModuleSetting PRIMARY KEY,
+    Value      NVARCHAR(400) NOT NULL,
+    UpdatedAt  DATETIME2(3)  NOT NULL CONSTRAINT DF_ModuleSetting_UpdatedAt DEFAULT SYSUTCDATETIME()
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM finops.ModuleSetting WHERE Name = 'CoreEventosDesde')
+    INSERT INTO finops.ModuleSetting (Name, Value) VALUES ('CoreEventosDesde', CONVERT(CHAR(10), CAST(SYSUTCDATETIME() AS DATE), 23));
+GO

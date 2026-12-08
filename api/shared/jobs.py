@@ -164,6 +164,9 @@ def run_anomaly_detection(lookback_days: int = 10) -> dict:
     # Só anomalia nova (INSERT) gera evento; recalcular uma anomalia existente não publica de novo.
     found = novas = eventos_gravados = 0
     correlationid = f"anomalias-{uuid.uuid4()}"
+    eventos_desde = db.scalar("SELECT Value FROM finops.ModuleSetting WHERE Name = 'CoreEventosDesde'")
+    if not eventos_desde:
+        logging.warning("Outbox: finops.ModuleSetting.CoreEventosDesde ausente; nenhuma anomalia vira evento")
     with db.cursor(autocommit=False) as cur:
         for (sub, dim, val), s in series.items():
             threshold = min_delta * (2 if dim == "Subscription" else 1)
@@ -183,6 +186,8 @@ def run_anomaly_detection(lookback_days: int = 10) -> dict:
                 found += 1
                 if row and row[0] == "INSERT":
                     novas += 1
+                    if not eventos.deve_publicar(a["date"], eventos_desde):
+                        continue  # anomalia anterior à ligação da integração: fica só no painel
                     evento = eventos.custo_anomalia(sub, dim, val[:260], a["date"], a["delta"], correlationid)
                     if evento:
                         eventos.gravar(cur, evento)

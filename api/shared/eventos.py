@@ -35,6 +35,18 @@ def topico(tipo: str) -> str:
     raise ValueError(f"Tipo de evento sem tópico: {tipo}")
 
 
+def deve_publicar(dia: date | str, desde: date | str | None) -> bool:
+    """Só anomalias a partir do dia em que a integração foi ligada (``finops.ModuleSetting.CoreEventosDesde``).
+
+    Sem a configuração, nada é publicado: melhor atrasar o primeiro evento do que mandar o histórico de uma vez.
+    """
+    if not desde:
+        return False
+    d = dia if isinstance(dia, date) else date.fromisoformat(str(dia)[:10])
+    corte = desde if isinstance(desde, date) else date.fromisoformat(str(desde)[:10])
+    return d >= corte
+
+
 def id_anomalia(assinatura: str, dimensao: str, valor: str, dia: date | str) -> str:
     chave = f"{CUSTO_ANOMALIA}|{assinatura.lower()}|{dimensao}|{valor.lower()}|{dia if isinstance(dia, str) else dia.isoformat()}"
     return str(uuid.uuid5(_NS, chave))

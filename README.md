@@ -84,7 +84,10 @@ Segue a ADR-012 do Core: o FinOps tem o **próprio** Service Bus e é dono do t�
 2. O timer `timer_outbox` (de hora em hora, minuto 20, logo depois da ingestão) envia os pendentes ao tópico `custos`
    com identidade gerenciada (`azure-servicebus` + `DefaultAzureCredential`). Também dá para enviar em
    **Configurações › Ingestão › Enviar eventos ao Core**.
-3. Idempotência: o `id` do CloudEvent é um uuid5 de (assinatura, dimensão, valor, dia) e vira o `MessageId`; o tópico
+3. Só daqui para frente: a primeira execução do `sql/001_schema.sql` grava `finops.ModuleSetting.CoreEventosDesde`
+   com o dia em que a integração foi ligada. Anomalias de antes desse dia ficam só no painel e não viram evento
+   (evita uma leva de chamados na Central TI no primeiro dia). Para mudar o corte, atualize essa linha.
+4. Idempotência: o `id` do CloudEvent é um uuid5 de (assinatura, dimensão, valor, dia) e vira o `MessageId`; o tópico
    tem detecção de duplicidade de 1 h. Barramento fora do ar só atrasa o evento.
 
 Envelope (CloudEvents 1.0, dados fictícios):
